@@ -1,0 +1,22 @@
+{
+  "name": "pharmacy-erp",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @pharmacy-erp/api dev",
+    "dev:web": "pnpm --filter @pharmacy-erp/web dev",
+    "dev:worker": "pnpm --filter @pharmacy-erp/api worker",
+    "build": "pnpm --filter @pharmacy-erp/shared build && pnpm --filter @pharmacy-erp/api build && pnpm --filter @pharmacy-erp/web build",
+    "test": "pnpm --filter @pharmacy-erp/shared test && pnpm --filter @pharmacy-erp/api test",
+    "test:e2e": "pnpm --filter @pharmacy-erp/web test:e2e",
+    "lint": "pnpm --filter @pharmacy-erp/api lint && pnpm --filter @pharmacy-erp/web lint",
+    "db:migrate": "pnpm --filter @pharmacy-erp/api prisma:migrate",
+    "db:deploy": "pnpm --filter @pharmacy-erp/api prisma:deploy",
+    "db:seed": "pnpm --filter @pharmacy-erp/api seed",
+    "prisma:generate": "pnpm --filter @pharmacy-erp/api prisma:generate"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.2"
+  },
+  "packageManager": "pnpm@11.17.0"
+}

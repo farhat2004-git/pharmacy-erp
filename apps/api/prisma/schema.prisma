@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------------------
+// ENUMS
+// ------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  PHARMACIST
+  CASHIER
+  INVENTORY_MANAGER
+  CUSTOMER
+}
+
+enum StockMovementType {
+  PURCHASE
+  SALE
+  RETURN
+  ADJUSTMENT
+  EXPIRED
+  DAMAGED
+  TRANSFER
+}
+
+enum RefillStatus {
+  UPCOMING
+  DUE
+  OVERDUE
+  COMPLETED
+  CANCELLED
+}
+
+enum NotificationChannel {
+  IN_APP
+  WHATSAPP
+  EMAIL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  READ
+}
+
+enum NotificationType {
+  REFILL_7_DAYS
+  REFILL_4_DAYS
+  REFILL_1_DAY
+  REFILL_DUE
+  REFILL_OVERDUE
+  LOW_STOCK
+  SYSTEM
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  OTHER
+}
+
+enum PaymentStatus {
+  PAID
+  PARTIAL
+  UNPAID
+}
+
+enum SupplierStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// ------------------------------------------------------------------
+// USERS / AUTH
+// ------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  role         Role     @default(CASHIER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refreshTokens   RefreshToken[]
+  sales           Sale[]
+  purchases       Purchase[]
+  stockMovements  StockMovement[]
+  auditLogs       AuditLog[]
+  customerProfile Customer?
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("refresh_tokens")
+}
+
+// ------------------------------------------------------------------
+// CATALOG
+// ------------------------------------------------------------------
+
+model Category {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  description String?
+  medicines Medicine[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@map("categories")
+}
+
+model Medicine {
+  id                  String   @id @default(uuid())
+  name                String
+  genericName         String?
+  brandName           String?
+  categoryId          String?
+  category            Category? @relation(fields: [categoryId], references: [id])
+  manufacturer        String?
+  description         String?
+  dosageForm          String?  // tablet, syrup, injection, cream...
+  strength             String?  // e.g. "500mg"
+  unit                String?  // tablet, ml, capsule
+  barcode             String?  @unique
+  prescriptionRequired Boolean  @default(false)
+  reorderLevel        Int      @default(10)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  batches         MedicineBatch[]
+  saleItems       SaleItem[]
+  purchaseItems   PurchaseItem[]
+  stockMovements  StockMovement[]
+  prescriptionItems PrescriptionItem[]
+  refills         Refill[]
+
+  @@index([name])
+  @@map("medicines")
+}
+
+model Supplier {
+  id            String         @id @default(uuid())
+  name          String
+  companyName   String?
+  phone         String?
+  email         String?
+  address       String?
+  taxNumber     String?        // GST / tax ID
+  paymentTerms  String?
+  status        SupplierStatus @default(ACTIVE)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  batches   MedicineBatch[]
+  purchases Purchase[]
+
+  @@map("suppliers")
+}
+
+model MedicineBatch {
+  id                String   @id @default(uuid())
+  medicineId        String
+  medicine          Medicine @relation(fields: [medicineId], references: [id])
+  batchNumber       String
+  manufacturingDate DateTime?
+  expiryDate        DateTime
+  purchasePrice     Decimal  @db.Decimal(10, 2)
+  sellingPrice      Decimal  @db.Decimal(10, 2)
+  quantity          Int      // originally received
+  remainingQuantity Int      // current remaining
+  supplierId        String?
+  supplier          Supplier? @relation(fields: [supplierId], references: [id])
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  saleItems      SaleItem[]
+  purchaseItems  PurchaseItem[]
+  stockMovements StockMovement[]
+
+  @@index([medicineId])
+  @@index([expiryDate])
+  @@map("medicine_batches")
+}
+
+// ------------------------------------------------------------------
+// CUSTOMERS / PRESCRIPTIONS
+// ------------------------------------------------------------------
+
+model Customer {
+  id               String   @id @default(uuid())
+  userId           String?  @unique
+  user             User?    @relation(fields: [userId], references: [id])
+  name             String
+  phone            String   @unique
+  email            String?
+  dateOfBirth      DateTime?
+  address          String?
+  emergencyContact String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  prescriptions Prescription[]
+  sales         Sale[]
+  refills       Refill[]
+  notifications Notification[]
+
+  @@map("customers")
+}
+
+model Prescription {
+  id                 String   @id @default(uuid())
+  customerId         String
+  customer           Customer @relation(fields: [customerId], references: [id])
+  doctorName         String?
+  prescriptionNumber String   @unique
+  prescriptionDate   DateTime
+  notes              String?
+  documentUrl        String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  items PrescriptionItem[]
+  sales Sale[]
+
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String       @id @default(uuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicineId     String
+  medicine       Medicine     @relation(fields: [medicineId], references: [id])
+  dosage         String       // e.g. "1 tablet"
+  frequency      String       // e.g. "twice a day"
+  duration       String       // e.g. "7 days"
+
+  @@map("prescription_items")
+}
+
+// ------------------------------------------------------------------
+// PURCHASES (from suppliers, increases stock)
+// ------------------------------------------------------------------
+
+model Purchase {
+  id             String        @id @default(uuid())
+  purchaseNumber String        @unique
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  purchaseDate   DateTime      @default(now())
+  subtotal       Decimal       @db.Decimal(12, 2)
+  discount       Decimal       @db.Decimal(12, 2) @default(0)
+  tax            Decimal       @db.Decimal(12, 2) @default(0)
+  total          Decimal       @db.Decimal(12, 2)
+  paymentStatus  PaymentStatus @default(UNPAID)
+  createdById    String
+  createdBy      User          @relation(fields: [createdById], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items PurchaseItem[]
+
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id          String   @id @default(uuid())
+  purchaseId  String
+  purchase    Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  medicineId  String
+  medicine    Medicine @relation(fields: [medicineId], references: [id])
+  batchId     String?
+  batch       MedicineBatch? @relation(fields: [batchId], references: [id])
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  discount    Decimal  @db.Decimal(10, 2) @default(0)
+  tax         Decimal  @db.Decimal(10, 2) @default(0)
+  total       Decimal  @db.Decimal(12, 2)
+
+  @@map("purchase_items")
+}
+
+// ------------------------------------------------------------------
+// SALES (POS, decreases stock via FEFO)
+// ------------------------------------------------------------------
+
+model Sale {
+  id             String        @id @default(uuid())
+  invoiceNumber  String        @unique
+  customerId     String?
+  customer       Customer?     @relation(fields: [customerId], references: [id])
+  prescriptionId String?
+  prescription   Prescription? @relation(fields: [prescriptionId], references: [id])
+  saleDate       DateTime      @default(now())
+  subtotal       Decimal       @db.Decimal(12, 2)
+  discount       Decimal       @db.Decimal(12, 2) @default(0)
+  tax            Decimal       @db.Decimal(12, 2) @default(0)
+  total          Decimal       @db.Decimal(12, 2)
+  paymentMethod  PaymentMethod @default(CASH)
+  paymentStatus  PaymentStatus @default(PAID)
+  cashierId      String
+  cashier        User          @relation(fields: [cashierId], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items   SaleItem[]
+  refills Refill[]
+
+  @@map("sales")
+}
+
+model SaleItem {
+  id         String   @id @default(uuid())
+  saleId     String
+  sale       Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id])
+  batchId    String
+  batch      MedicineBatch @relation(fields: [batchId], references: [id])
+  quantity   Int
+  unitPrice  Decimal  @db.Decimal(10, 2)
+  discount   Decimal  @db.Decimal(10, 2) @default(0)
+  tax        Decimal  @db.Decimal(10, 2) @default(0)
+  total      Decimal  @db.Decimal(12, 2)
+
+  @@map("sale_items")
+}
+
+// ------------------------------------------------------------------
+// REFILLS
+// ------------------------------------------------------------------
+
+model Refill {
+  id                    String       @id @default(uuid())
+  customerId            String
+  customer              Customer     @relation(fields: [customerId], references: [id])
+  medicineId            String
+  medicine              Medicine     @relation(fields: [medicineId], references: [id])
+  saleId                String?
+  sale                  Sale?        @relation(fields: [saleId], references: [id])
+  purchaseDate          DateTime
+  quantityPurchased     Int
+  dosagePerDay          Float
+  frequencyLabel        String?      // human readable e.g. "1 tablet twice a day"
+  estimatedSupplyDays   Int
+  estimatedRefillDate   DateTime
+  manualOverrideDate    DateTime?
+  status                RefillStatus @default(UPCOMING)
+  reminderChannels      String[]     @default(["IN_APP"])
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  notifications Notification[]
+
+  @@index([estimatedRefillDate])
+  @@index([status])
+  @@map("refills")
+}
+
+// ------------------------------------------------------------------
+// NOTIFICATIONS
+// ------------------------------------------------------------------
+
+model Notification {
+  id          String              @id @default(uuid())
+  customerId  String
+  customer    Customer            @relation(fields: [customerId], references: [id])
+  refillId    String?
+  refill      Refill?             @relation(fields: [refillId], references: [id])
+  type        NotificationType
+  title       String
+  message     String
+  channel     NotificationChannel
+  scheduledAt DateTime            @default(now())
+  sentAt      DateTime?
+  status      NotificationStatus  @default(PENDING)
+  error       String?
+  readAt      DateTime?
+  createdAt   DateTime            @default(now())
+
+  @@index([customerId, status])
+  @@index([refillId, type, channel])
+  @@map("notifications")
+}
+
+// ------------------------------------------------------------------
+// STOCK MOVEMENTS / AUDIT
+// ------------------------------------------------------------------
+
+model StockMovement {
+  id         String            @id @default(uuid())
+  medicineId String
+  medicine   Medicine          @relation(fields: [medicineId], references: [id])
+  batchId    String?
+  batch      MedicineBatch?    @relation(fields: [batchId], references: [id])
+  type       StockMovementType
+  quantity   Int               // positive = in, negative = out
+  reason     String?
+  reference  String?           // e.g. sale invoice number, purchase number
+  userId     String?
+  user       User?             @relation(fields: [userId], references: [id])
+  createdAt  DateTime          @default(now())
+
+  @@index([medicineId])
+  @@map("stock_movements")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String   // e.g. "CREATE_MEDICINE", "UPDATE_ROLE"
+  entity    String   // e.g. "Medicine"
+  entityId  String?
+  oldValue  Json?
+  newValue  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// ------------------------------------------------------------------
+// SETTINGS
+// ------------------------------------------------------------------
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
